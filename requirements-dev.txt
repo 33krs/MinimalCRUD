@@ -1,0 +1,4 @@
+# Dependencias SOLO para desarrollo/tests. No se instalan en la imagen Docker
+# de producción (ver Dockerfile) para mantener la imagen final mínima.
+-r requirements.txt
+pytest>=8.0,<9.0

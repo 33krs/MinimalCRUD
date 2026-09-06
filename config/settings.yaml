@@ -1,0 +1,19 @@
+# Configuración NO sensible de la aplicación.
+# Las credenciales y claves secretas viven en variables de entorno (.env),
+# nunca en este archivo.
+
+app:
+  nombre: "Microservicio de Clientes y Pedidos"
+  idioma: "es_ES.utf8"
+  paginacion:
+    limite_defecto: 20
+    limite_maximo: 100
+
+pedidos:
+  estados_validos:
+    - pendiente
+    - confirmado
+    - enviado
+    - entregado
+    - cancelado
+  max_items_por_pedido: 50

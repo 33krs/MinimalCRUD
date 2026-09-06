@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  COMPOSE_PROJECT_NAME: minimalcrud
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # .env efímero solo para este job: nunca se commitea, generado con
+      # secretos aleatorios en cada corrida (no son los del .env real).
+      - name: Generar .env efímero
+        run: |
+          cat > .env <<EOF
+          FLASK_ENV=development
+          SECRET_KEY=$(openssl rand -hex 32)
+          JWT_SECRET_KEY=$(openssl rand -hex 32)
+          JWT_EXPIRES_MINUTES=60
+          DB_HOST=db
+          DB_PORT=3306
+          DB_NAME=microservicio_api
+          DB_USER=api_user
+          DB_PASSWORD=$(openssl rand -hex 12)
+          DB_ROOT_PASSWORD=$(openssl rand -hex 12)
+          CORS_ORIGINS=http://localhost:5000
+          RATELIMIT_STORAGE_URI=memory://
+          REDIS_PASSWORD=$(openssl rand -hex 16)
+          EOF
+
+      - name: Levantar db y redis
+        run: docker compose up -d db redis
+
+      - name: Esperar a que db y redis estén healthy
+        run: |
+          for i in $(seq 1 30); do
+            db_ok=$(docker inspect -f '{{.State.Health.Status}}' minimalcrud-db-1 2>/dev/null || echo starting)
+            redis_ok=$(docker inspect -f '{{.State.Health.Status}}' minimalcrud-redis-1 2>/dev/null || echo starting)
+            if [ "$db_ok" = "healthy" ] && [ "$redis_ok" = "healthy" ]; then exit 0; fi
+            sleep 2
+          done
+          echo "db/redis no llegaron a 'healthy' a tiempo" >&2
+          docker compose logs
+          exit 1
+
+      - name: Construir la imagen de la API
+        run: docker compose build api
+
+      # El contenedor "api" corre con read_only:true (endurecimiento para
+      # producción) así que no admite instalar pytest en caliente. Se usa
+      # un contenedor efímero y escribible aparte, en la misma red, igual
+      # que en el flujo manual documentado en el README.
+      - name: Correr la suite de tests
+        run: |
+          docker run --rm --network minimalcrud_default --env-file .env minimalcrud-api \
+            sh -c "pip install --no-cache-dir -q -r requirements-dev.txt && python -m pytest -q"
+
+      - name: Apagar servicios
+        if: always()
+        run: docker compose down -v
