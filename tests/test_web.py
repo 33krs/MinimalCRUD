@@ -2,6 +2,10 @@
 y el RBAC de la capa web (admin_required_web)."""
 import re
 
+import pytest
+
+from app.data import listar_productos, listar_ventas, obtener_producto
+
 RUT_VALIDO = "12345678-5"  # dígito verificador real (módulo 11), no inventado
 
 
@@ -139,3 +143,55 @@ def test_todas_las_paginas_de_detalle_renderizan_sin_error(sesion_web):
     assert sesion_web.get(f"/clientes/{cliente_id}").status_code == 200
     assert sesion_web.get(f"/productos/{producto_id}/historial").status_code == 200
     assert sesion_web.get(f"/productos/{producto_id}/editar").status_code == 200
+
+
+def _registrar_venta_web(sesion_web, cliente_id, producto_ids, cantidades):
+    csrf = _csrf_de(sesion_web.get("/ventas/nueva").get_data(as_text=True))
+    return sesion_web.post(
+        "/ventas/nueva",
+        data={
+            "csrf_token": csrf,
+            "cliente_id": cliente_id,
+            "producto_id[]": producto_ids,
+            "cantidad[]": cantidades,
+        },
+    )
+
+
+@pytest.mark.parametrize("cantidad", ["", "abc", "0", "-2"])
+def test_venta_web_con_cantidad_invalida_no_registra_nada(
+    sesion_web, cliente_id, crear_producto_test, cantidad
+):
+    """Descartar solo la fila inválida dejaba una venta incompleta, con stock
+    sin descontar y mensaje de éxito."""
+    primero, segundo = crear_producto_test(stock=5), crear_producto_test(stock=5)
+
+    resp = _registrar_venta_web(sesion_web, cliente_id, [primero, segundo], ["1", cantidad])
+
+    assert resp.status_code == 200
+    assert "cantidad entera positiva" in resp.get_data(as_text=True)
+    assert not listar_ventas()
+    assert obtener_producto(primero)["stock"] == 5
+    assert obtener_producto(segundo)["stock"] == 5
+
+
+def test_venta_web_ignora_las_filas_sin_producto(sesion_web, cliente_id, crear_producto_test):
+    producto = crear_producto_test(stock=5)
+
+    resp = _registrar_venta_web(sesion_web, cliente_id, [producto, ""], ["2", ""])
+
+    assert resp.status_code == 302
+    assert obtener_producto(producto)["stock"] == 3
+
+
+def test_producto_web_con_etiqueta_demasiado_larga_se_rechaza(sesion_web):
+    csrf = _csrf_de(sesion_web.get("/productos/nuevo").get_data(as_text=True))
+
+    resp = sesion_web.post(
+        "/productos/nuevo",
+        data={"csrf_token": csrf, "codigo": "TAG-1", "nombre": "x", "precio": "1", "stock": "1", "etiquetas": "a" * 51},
+    )
+
+    assert resp.status_code == 200
+    assert "caracteres por etiqueta" in resp.get_data(as_text=True)
+    assert listar_productos() == []

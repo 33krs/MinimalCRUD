@@ -248,6 +248,8 @@ def _leer_producto_form(form):
         errors.append("'precio' debe ser numérico")
 
     etiquetas = [e for e in form.get("etiquetas", "").split(",") if e.strip()]
+    if any(len(e.strip().lower()) > 50 for e in etiquetas):
+        errors.append("'etiquetas' admite máximo 50 caracteres por etiqueta")
 
     return (
         {"codigo": codigo, "nombre": nombre, "descripcion": descripcion, "precio": precio, "etiquetas": etiquetas},

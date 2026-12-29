@@ -2,6 +2,7 @@
 imágenes (no solo por extensión)."""
 import io
 
+import pytest
 from PIL import Image
 
 
@@ -219,3 +220,35 @@ def test_subir_png_con_cabecera_valida_pero_cuerpo_corrupto_es_rechazado(client,
         content_type="multipart/form-data",
     )
     assert resp.status_code == 400
+
+
+def test_etiqueta_demasiado_larga_devuelve_400(client, admin_jwt):
+    resp = _crear_producto_multipart(client, admin_jwt, etiquetas="a" * 51)
+
+    assert resp.status_code == 400
+    assert client.get("/api/productos", headers=admin_jwt).get_json() == []
+
+
+def test_etiqueta_de_50_caracteres_es_valida(client, admin_jwt):
+    resp = _crear_producto_multipart(client, admin_jwt, etiquetas="a" * 50)
+
+    assert resp.status_code == 201
+    assert resp.get_json()["etiquetas"] == ["a" * 50]
+
+
+@pytest.mark.parametrize("clave, valor", [("max_bytes", 10), ("formatos_validos", ["JPEG"])])
+def test_imagen_respeta_los_limites_de_settings(app, client, admin_jwt, clave, valor):
+    app.config["SETTINGS"]["productos"]["imagen"][clave] = valor
+
+    resp = _crear_producto_multipart(client, admin_jwt, imagen=(_png_en_memoria(), "foto.png"))
+
+    assert resp.status_code == 400
+
+
+def test_imagen_se_reduce_a_la_dimension_de_settings(app, client, admin_jwt):
+    app.config["SETTINGS"]["productos"]["imagen"]["max_dimension_px"] = 10
+
+    resp = _crear_producto_multipart(client, admin_jwt, imagen=(_png_en_memoria(), "foto.png"))
+
+    guardada = client.get(f"/static/uploads/{resp.get_json()['imagen_filename']}")
+    assert Image.open(io.BytesIO(guardada.data)).size == (10, 10)

@@ -16,10 +16,11 @@ Reglas duras, sin excepciones:
 import os
 import uuid
 
+from flask import current_app
 from PIL import Image
 
+# Formatos que el código sabe guardar; settings.yaml decide cuáles se aceptan.
 FORMATOS_VALIDOS = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp"}
-MAX_DIMENSION_PX = 1200
 
 
 def _uploads_dir():
@@ -43,12 +44,18 @@ def guardar_imagen_producto(file_storage):
     if file_storage is None or not file_storage.filename:
         return None
 
+    config = current_app.config["SETTINGS"]["productos"]["imagen"]
+    file_storage.stream.seek(0, os.SEEK_END)
+    if file_storage.stream.tell() > config["max_bytes"]:
+        raise ValueError("La imagen supera el tamaño máximo permitido")
+    file_storage.stream.seek(0)
+
     try:
         imagen = Image.open(file_storage.stream)
         formato = imagen.format
         imagen.verify()  # detecta corrupción; invalida el objeto para más uso
 
-        if formato not in FORMATOS_VALIDOS:
+        if formato not in FORMATOS_VALIDOS or formato not in config["formatos_validos"]:
             raise ValueError(f"Formato de imagen no soportado: {formato}")
 
         # Hay que reabrir: .verify() deja el objeto inutilizable para más operaciones.
@@ -58,7 +65,7 @@ def guardar_imagen_producto(file_storage):
 
         if formato == "JPEG" and imagen.mode != "RGB":
             imagen = imagen.convert("RGB")  # JPEG no soporta canal alfa
-        imagen.thumbnail((MAX_DIMENSION_PX, MAX_DIMENSION_PX))
+        imagen.thumbnail((config["max_dimension_px"], config["max_dimension_px"]))
 
         nombre_archivo = f"{uuid.uuid4().hex}{FORMATOS_VALIDOS[formato]}"
         ruta_destino = os.path.join(_uploads_dir(), nombre_archivo)

@@ -218,6 +218,9 @@ def _leer_producto_form(form):
         errors.append("El precio debe ser numérico")
 
     etiquetas = [e for e in form.get("etiquetas", "").split(",") if e.strip()]
+    if any(len(e.strip().lower()) > 50 for e in etiquetas):
+        errors.append("Máximo 50 caracteres por etiqueta (sepáralas con comas)")
+
     return (
         {"codigo": codigo, "nombre": nombre, "descripcion": descripcion, "precio": precio, "etiquetas": etiquetas},
         errors,
@@ -377,6 +380,9 @@ def registrar_compra_view(producto_id):
 # ------------------------------------------------------------------ ventas --
 
 def _venta_items_desde_form(form):
+    """Ignora las filas sin producto. Devuelve None si una fila con producto
+    no trae una cantidad entera positiva: descartarla registraría una venta
+    incompleta."""
     producto_ids = form.getlist("producto_id[]")
     cantidades = form.getlist("cantidad[]")
     items = []
@@ -384,9 +390,12 @@ def _venta_items_desde_form(form):
         if not producto_id:
             continue
         try:
-            items.append({"producto_id": int(producto_id), "cantidad": int(cantidad)})
+            item = {"producto_id": int(producto_id), "cantidad": int(cantidad)}
         except ValueError:
-            continue
+            return None
+        if item["cantidad"] < 1:
+            return None
+        items.append(item)
     return items
 
 
@@ -412,7 +421,9 @@ def nueva_venta_view():
     if request.method == "POST":
         items = _venta_items_desde_form(request.form)
         cliente_id = request.form.get("cliente_id")
-        if not cliente_id or not items:
+        if items is None:
+            flash("Cada producto seleccionado necesita una cantidad entera positiva", "danger")
+        elif not cliente_id or not items:
             flash("La venta debe tener un cliente y al menos un ítem", "danger")
         else:
             try:

@@ -37,7 +37,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
         const tdCantidad = document.createElement("td");
         tdCantidad.innerHTML =
-            '<input class="form-control cantidad-input" type="number" name="cantidad[]" min="1" value="1">';
+            '<input class="form-control cantidad-input" type="number" name="cantidad[]" min="1" value="1" required>';
 
         const tdSubtotal = document.createElement("td");
         tdSubtotal.className = "subtotal-celda text-end";
