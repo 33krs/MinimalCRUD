@@ -1,3 +1,5 @@
+name: minimal
+
 services:
   db:
     image: percona:8.0
@@ -47,10 +49,16 @@ services:
       redis:
         condition: service_healthy
     # read_only + tmpfs: el contenedor de la API no necesita escribir en disco
-    # más allá de directorios temporales efímeros.
+    # más allá de directorios temporales efímeros y las imágenes subidas por
+    # el usuario, que van a un volumen nombrado aparte (uploads_data) — el
+    # resto del filesystem sigue siendo de solo lectura.
     read_only: true
     tmpfs:
       - /tmp
+    volumes:
+      - uploads_data:/app/app/static/uploads
 
 volumes:
   db_data:
+    name: minimalcrud_db_data
+  uploads_data:

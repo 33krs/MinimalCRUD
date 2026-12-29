@@ -27,10 +27,21 @@ import pytest  # noqa: E402
 
 from app import create_app  # noqa: E402
 from app.auth import hash_password  # noqa: E402
-from app.data import crear_usuario, get_connection  # noqa: E402
+from app.data import crear_cliente, crear_producto, crear_usuario, get_connection  # noqa: E402
+
+RUT_VALIDO = "12345678-5"  # dígito verificador real (módulo 11), no inventado
 
 _SCHEMA_PATH = os.path.join(os.path.dirname(__file__), "..", "schema.sql")
-_TABLAS = ("pedido_items", "pedidos", "clientes", "usuarios")
+_TABLAS = (
+    "movimientos_stock",
+    "venta_items",
+    "ventas",
+    "producto_etiquetas",
+    "etiquetas",
+    "productos",
+    "clientes",
+    "usuarios",
+)
 
 
 def _root_connection(database=None):
@@ -143,3 +154,25 @@ def sesion_web(client, credenciales, admin_jwt):
         data={"email": credenciales["email"], "password": credenciales["password"], "csrf_token": csrf},
     )
     return client
+
+
+@pytest.fixture
+def cliente_id():
+    """Crea un cliente de prueba con un RUT real y válido, devuelve su id."""
+    return crear_cliente("Cliente Test", RUT_VALIDO, "cliente@example.com", None, None)
+
+
+@pytest.fixture
+def crear_producto_test():
+    """Factory fixture: crea un producto con el stock que se le pida y
+    devuelve su id. Útil para los tests de ventas/compras que necesitan
+    inventario real, no solo un cliente."""
+
+    contador = {"n": 0}
+
+    def _crear(nombre="Producto de prueba", precio=1000, stock=10, etiquetas=None):
+        contador["n"] += 1
+        codigo = f"TEST-{contador['n']}"
+        return crear_producto(codigo, nombre, None, precio, stock, None, etiquetas or [])
+
+    return _crear

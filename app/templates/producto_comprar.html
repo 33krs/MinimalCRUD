@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Registrar compra · {{ producto.nombre }}{% endblock %}
+{% block content %}
+<button type="button" class="btn btn-link btn-sm ps-0 mb-2" onclick="history.back()">&larr; Volver</button>
+<h1 class="h3 mb-3">Registrar compra</h1>
+<p class="text-muted">{{ producto.nombre }} ({{ producto.codigo }}) — stock actual: {{ producto.stock }}</p>
+
+<form method="post" class="col-md-5">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="mb-3">
+        <label class="form-label" for="cantidad">Cantidad a agregar</label>
+        <input class="form-control" type="number" min="1" step="1" id="cantidad" name="cantidad" required autofocus>
+    </div>
+    <div class="mb-3">
+        <label class="form-label" for="motivo">Motivo / nota (opcional)</label>
+        <input class="form-control" id="motivo" name="motivo" maxlength="255" placeholder="p. ej. reposición proveedor X">
+    </div>
+    <button class="btn btn-primary" type="submit">Registrar</button>
+    <a class="btn btn-link" href="{{ url_for('web.historial_producto_view', producto_id=producto.id) }}">Cancelar</a>
+</form>
+{% endblock %}

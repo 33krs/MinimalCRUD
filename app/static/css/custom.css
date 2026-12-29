@@ -1,7 +1,100 @@
+:root {
+    --minimal-accent: #7c3aed;
+    --minimal-accent-dark: #5b21b6;
+    --minimal-accent-soft: #f3edfe;
+    --minimal-font-heading: "Manrope", "Segoe UI", sans-serif;
+    --minimal-font-body: "Inter", "Segoe UI", sans-serif;
+}
+
 body {
-    background-color: #f8f9fa;
+    background-color: #faf9fc;
+    font-family: var(--minimal-font-body);
+}
+
+h1, h2, h3, h4, h5, h6,
+.navbar-brand,
+.kpi-card .kpi-valor {
+    font-family: var(--minimal-font-heading);
+}
+
+.navbar {
+    background-color: var(--minimal-accent-dark);
 }
 
 .navbar-brand {
-    font-weight: 600;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+}
+
+a {
+    color: var(--minimal-accent-dark);
+}
+
+.btn-primary {
+    background-color: var(--minimal-accent);
+    border-color: var(--minimal-accent);
+}
+
+.btn-primary:hover,
+.btn-primary:focus {
+    background-color: var(--minimal-accent-dark);
+    border-color: var(--minimal-accent-dark);
+}
+
+.btn-outline-secondary:hover {
+    background-color: var(--minimal-accent-soft);
+    border-color: var(--minimal-accent);
+    color: var(--minimal-accent-dark);
+}
+
+.card {
+    border: none;
+    box-shadow: 0 1px 3px rgba(91, 33, 182, 0.08);
+    transition: box-shadow 0.15s ease-in-out;
+}
+
+.card:hover {
+    box-shadow: 0 4px 14px rgba(91, 33, 182, 0.12);
+}
+
+.producto-card-img {
+    width: 100%;
+    height: 160px;
+    object-fit: cover;
+    background-color: var(--minimal-accent-soft);
+}
+
+.producto-card-img-placeholder {
+    width: 100%;
+    height: 160px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: var(--minimal-accent-soft);
+    color: #a78bda;
+    font-size: 0.85rem;
+}
+
+.kpi-card {
+    border-left: 4px solid var(--minimal-accent);
+}
+
+.kpi-card.kpi-danger {
+    border-left-color: #dc3545;
+}
+
+.kpi-card .kpi-valor {
+    font-size: 1.8rem;
+    font-weight: 800;
+}
+
+.panel-titulo {
+    font-family: var(--minimal-font-heading);
+    font-weight: 700;
+    font-size: 1rem;
+}
+
+.badge.text-bg-light {
+    background-color: var(--minimal-accent-soft) !important;
+    color: var(--minimal-accent-dark) !important;
 }

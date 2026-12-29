@@ -6,20 +6,21 @@
     <a class="btn btn-primary" href="{{ url_for('web.nuevo_cliente_view') }}">Nuevo cliente</a>
 </div>
 
-<table class="table table-striped align-middle">
+<div class="table-responsive">
+<table class="table table-striped align-middle bg-white">
     <thead>
         <tr>
-            <th>#</th><th>Nombre</th><th>Email</th><th>Teléfono</th><th>Dirección</th><th></th>
+            <th>#</th><th>Nombre</th><th>RUT</th><th>Email</th><th>Teléfono</th><th></th>
         </tr>
     </thead>
     <tbody>
     {% for c in clientes %}
         <tr>
             <td>{{ c.id }}</td>
-            <td>{{ c.nombre }}</td>
+            <td><a href="{{ url_for('web.cliente_detalle_view', cliente_id=c.id) }}">{{ c.nombre }}</a></td>
+            <td>{{ c.rut }}</td>
             <td>{{ c.email }}</td>
             <td>{{ c.telefono or "-" }}</td>
-            <td>{{ c.direccion or "-" }}</td>
             <td class="text-end">
                 <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('web.editar_cliente_view', cliente_id=c.id) }}">Editar</a>
                 <form class="d-inline" method="post" action="{{ url_for('web.eliminar_cliente_view', cliente_id=c.id) }}">
@@ -33,4 +34,5 @@
     {% endfor %}
     </tbody>
 </table>
+</div>
 {% endblock %}

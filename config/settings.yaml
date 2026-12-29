@@ -3,17 +3,18 @@
 # nunca en este archivo.
 
 app:
-  nombre: "Microservicio de Clientes y Pedidos"
-  idioma: "es_ES.utf8"
+  nombre: "Minimal — Inventario y Ventas"
+  idioma: "es_CL.utf8"
   paginacion:
     limite_defecto: 20
     limite_maximo: 100
 
-pedidos:
-  estados_validos:
-    - pendiente
-    - confirmado
-    - enviado
-    - entregado
-    - cancelado
-  max_items_por_pedido: 50
+ventas:
+  max_items_por_venta: 50
+
+productos:
+  stock_bajo_umbral: 5
+  imagen:
+    formatos_validos: [JPEG, PNG, WEBP]
+    max_dimension_px: 1200
+    max_bytes: 5242880  # 5 MB

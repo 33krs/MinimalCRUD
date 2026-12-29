@@ -1,9 +1,13 @@
-# Microservicio Clientes y Pedidos
+# Minimal — Inventario y Ventas
 
-Refactorización de un monolito legacy (Java 6/Tomcat/iBatis) a un
-microservicio Flask minimalista: dos capas backend (Data Layer + REST Layer)
-más una View Layer con Jinja2, sin ORM ni DTOs — los registros viajan como
-dicts nativos de Python.
+Empezó como refactorización de un monolito legacy (Java 6/Tomcat/iBatis) a
+un microservicio Flask minimalista de clientes/pedidos. Ahora es una
+aplicación web de **inventario + ventas**: catálogo de productos (con
+imagen y etiquetas), control de stock con trazabilidad completa
+(compras/ventas) y ventas asociadas a clientes con historial. Sigue el
+mismo diseño de dos capas backend (Data Layer + REST Layer) más una View
+Layer con Jinja2, sin ORM ni DTOs — los registros viajan como dicts.
+nativos de Python.
 
 ## Estructura
 
@@ -14,9 +18,11 @@ app/
   api.py          # REST Layer: endpoints JSON protegidos con JWT
   routes.py       # View Layer: vistas HTML con sesión + patrón PRG
   auth.py         # hashing bcrypt y verificación resistente a timing attacks
-  utils.py        # carga de settings.yaml, filtros Jinja, validación de payloads
+  uploads.py      # validación y almacenamiento seguro de imágenes de producto
+  utils.py        # config, filtros Jinja, validación de payloads, RUT
+  cli.py          # comando `flask create-admin` (bootstrap)
   templates/      # Jinja2 + Bootstrap (CDN con SRI)
-  static/         # JS/CSS propios
+  static/         # JS/CSS propios + uploads/ (imágenes de producto)
 config/settings.yaml  # configuración NO sensible
 schema.sql             # esquema MySQL/Percona
 tests/                 # suite de integración (pytest)
@@ -33,8 +39,7 @@ python run.py
 ```
 
 Necesitas una instancia MySQL/Percona accesible con el esquema de
-`schema.sql` ya aplicado (`mysql -u root -p < schema.sql`), y crear al menos
-un usuario manualmente o vía `POST /api/auth/register`.
+`schema.sql` ya aplicado (`mysql -u root -p < schema.sql`).
 
 ## Arranque con Docker Compose
 
@@ -47,9 +52,25 @@ docker compose up --build
 limiter) y `api` (gunicorn, usuario no-root, filesystem de solo lectura) —
 `db` y `redis` no exponen su puerto al host, solo son alcanzables dentro de
 la red interna de compose. El esquema de `schema.sql` se aplica
-automáticamente en el primer arranque.
+automáticamente en el primer arranque. Las imágenes de producto se
+guardan en el volumen nombrado `uploads_data` (única excepción al
+filesystem de solo lectura del contenedor `api`).
 
-## Autenticación
+### Actualizar una instalación existente
+
+`schema.sql` solo inicializa bases nuevas; no modifica tablas ya creadas.
+Para una instalación anterior al inventario, haz una copia de seguridad y
+detén el stack anterior con `docker compose --project-name minimalcrud stop`;
+no uses `down -v`, que elimina volúmenes. `db_data` conserva el nombre físico
+`minimalcrud_db_data` aunque cambie el nombre del proyecto Compose. Ejecuta
+una sola vez `mysql -u root -p nombre_bd <
+migrations/001_inventory_upgrade.sql`. La migración conserva los clientes
+y añade su RUT como `NULL`; completa cada RUT real consultando
+`SELECT id, nombre FROM clientes WHERE rut IS NULL`, y luego aplica
+`ALTER TABLE clientes MODIFY rut VARCHAR(12) NOT NULL;` antes de iniciar
+la API. No uses RUT ficticios ni vuelvas a ejecutar la migración.
+
+## Autenticación y roles
 
 - **API JSON** (`/api/...`): stateless vía JWT.
   `POST /api/auth/login` → devuelve `access_token`; envíalo como
@@ -61,48 +82,52 @@ automáticamente en el primer arranque.
   ```bash
   docker compose exec api flask --app run create-admin
   ```
-  (pide nombre, email y password por prompt). A partir de ahí, ese admin
-  puede usar `POST /api/auth/register` (opcionalmente con `"rol": "admin"`
-  en el payload) para dar de alta al resto. Un usuario con `rol: "user"`
-  puede seguir usando clientes/pedidos con normalidad; solo se le bloquea
-  crear cuentas nuevas (`403 Requiere rol de administrador`).
-- **UI web** (`/clientes`, `/pedidos`): sesión de servidor firmada
-  (`/login` con formulario), independiente del JWT, protegida con CSRF
-  (Flask-WTF) en todos los formularios POST.
+  (pide nombre, email y password por prompt).
+- **Reparto de permisos**: crear/editar/eliminar productos y registrar una
+  venta → cualquier usuario autenticado (uso pensado para un equipo
+  pequeño/personal, no multi-tenant). Registrar una **compra** (entrada de
+  stock) y eliminar una **venta** (revierte stock) → solo `rol: "admin"`,
+  porque son las dos acciones que alteran el inventario o el historial sin
+  pasar por el flujo normal de venta.
+- **UI web** (`/productos`, `/ventas`, `/clientes`): sesión de servidor
+  firmada (`/login` con formulario), independiente del JWT, protegida con
+  CSRF (Flask-WTF). Los botones de acciones de admin se ocultan para
+  usuarios normales, pero el control real es del servidor
+  (`admin_required_web` en `routes.py`) — ocultar un botón nunca es la
+  medida de seguridad en sí misma.
 
-## Medidas de seguridad implementadas
+## Inventario: consistencia y trazabilidad
 
-- Contraseñas con bcrypt (12 rounds) + comparación con hash señuelo para
-  mitigar enumeración de usuarios por temporización.
-- JWT firmado (`Flask-JWT-Extended`) con expiración configurable, endpoints
-  de escritura y lectura de recursos protegidos con `@jwt_required()`.
-- CORS restringido a orígenes explícitos vía `CORS_ORIGINS` (nunca `*`).
-- Rate limiting (`Flask-Limiter`) en `/api/auth/login`, `/api/auth/register`
-  y `/login` (5 peticiones/minuto) para frenar fuerza bruta. El contador vive
-  en Redis (servicio dedicado, con password, sin exponer puerto al host) para
-  que el límite sea el mismo sin importar cuál de los workers de gunicorn
-  atienda la petición.
-- SQL parametrizado en toda la capa de datos (sin concatenación de strings).
-- Validación de tipos/longitud de payloads JSON antes de tocar la DB (400
-  Bad Request ante datos malformados).
-- Transacciones atómicas con commit/rollback explícito en cualquier
-  operación multi-paso (crear/editar pedido + ítems, borrar pedido + ítems).
-- Secretos fuera del código: `.env` (ignorado por git) inyectado vía
-  `docker-compose.yml`/`python-dotenv`; `config/settings.yaml` solo contiene
-  valores no sensibles.
-- Cabeceras de seguridad (`X-Content-Type-Options`, `X-Frame-Options`,
-  `Referrer-Policy`) y límite de tamaño de payload (1 MB).
-- Cookies de sesión `HttpOnly` + `SameSite=Lax` (+ `Secure` en producción) y
-  CSRF en formularios web (la API JSON queda exenta por ser JWT stateless).
-- Docker: imagen `python:3.12-slim`, usuario `appuser` sin privilegios,
-  filesystem raíz de solo lectura, puerto de base de datos no expuesto al
-  host, gunicorn en vez del servidor de desarrollo de Werkzeug.
+- **Stock nunca se edita a mano**: `actualizar_producto` deliberadamente
+  NO toca `stock`. Solo cambia vía `crear_compra` (entrada, admin),
+  `crear_venta` (salida) o `eliminar_venta` (reversión) — así
+  `movimientos_stock` es SIEMPRE la explicación completa de cómo llegó el
+  inventario a su número actual, nunca un número editado a ciegas.
+- **Condición de carrera de inventario resuelta con `SELECT ... FOR
+  UPDATE`**: al crear una venta, cada fila de producto se bloquea antes de
+  leer su stock, así que dos ventas concurrentes del mismo producto no
+  pueden ambas ver "stock: 1" y ambas descontarlo (lo que dejaría stock
+  negativo). Si cualquier ítem no tiene stock suficiente, la venta entera
+  se revierte — no queda nada a medias (ver `crear_venta` en
+  `app/data.py`, y los tests de `test_ventas_api.py`).
+- **Precio de venta es snapshot**: `venta_items.precio_unitario` se copia
+  del producto al momento de la venta. Si el precio del producto cambia
+  después, las ventas viejas no se alteran.
+- **Imágenes de producto**: subida validada con Pillow (no basta con la
+  extensión ni el `Content-Type` que manda el navegador — ambos los
+  controla quien ataca). El nombre en disco SIEMPRE lo genera el servidor
+  (uuid4), nunca el nombre que sube el usuario, así que la path traversal
+  queda eliminada de raíz. La imagen se re-codifica al guardarla (limpia
+  metadata EXIF y cualquier contenido incrustado que no sea la imagen en
+  sí — protección contra polyglots).
+
+
 
 ## Tests
 
-39 tests de integración (`tests/`) contra MySQL y Redis reales — sin mocks,
+Tests de integración (`tests/`) contra MySQL y Redis reales — sin mocks,
 a propósito: mockear la DB habría escondido el bug de transacciones que
-encontramos en desarrollo (ver más abajo). Usan una base de datos separada
+encontramos en desarrollo. Usan una base de datos separada
 (`microservicio_api_test`), recreada desde `schema.sql` al arrancar la
 suite y con las tablas vaciadas antes de cada test.
 
@@ -111,48 +136,15 @@ instalar `pytest` ahí dentro. Con la pila ya levantada (`docker compose up`),
 corre los tests en un contenedor efímero y escribible en la misma red:
 
 ```bash
-docker run --rm --network minimalcrud_default --env-file .env minimalcrud-api \
+docker run --rm --network minimal_default --env-file .env minimal-api \
   sh -c "pip install --no-cache-dir -q -r requirements-dev.txt && python -m pytest -q"
 ```
 
 (`python -m pytest`, no el script `pytest` a secas — así `app/` queda en el
-`sys.path`). Cobertura actual: registro/login/JWT y sus casos de seguridad
-(401 sin token, 403 sin rol admin, sin distinguir "no existe" de "password
-mala"), el comando CLI `create-admin`, CRUD de clientes y pedidos vía API,
-transacciones multi-tabla, protección por FK (409), y la capa web (sesión,
-CSRF, patrón PRG).
-
-## Pendiente / decisiones a revisar antes de producción
-
-- Generar `SECRET_KEY`, `JWT_SECRET_KEY` y `REDIS_PASSWORD` con
-  `python -c "import secrets; print(secrets.token_hex(32))"` (16 bytes basta
-  para `REDIS_PASSWORD`). Uno distinto por entorno (dev/staging/prod), nunca
-  reutilizados, nunca commiteados.
-- No hay una forma de promover a un usuario existente a admin (solo crear
-  admins nuevos, vía CLI o vía otro admin). Si hace falta, es una función
-  corta en `data.py` + un flag en el CLI.
-- `.github/workflows/ci.yml` existe pero nunca corrió de verdad: este
-  directorio todavía no es un repositorio git. En cuanto se inicialice y se
-  suba a GitHub, el workflow debería empezar a correr solo en cada push/PR
-  (usa los mismos comandos ya validados a mano, ver sección "Tests").
-
-### Resuelto
-
-- ~~`RATELIMIT_STORAGE_URI=memory://` no comparte el contador entre workers
-  de gunicorn~~ → ahora usa Redis (servicio `redis` en `docker-compose.yml`,
-  con `--requirepass`, sin exponer puerto al host). Verificado: 15 intentos
-  de login en ráfaga dan exactamente 5×`401` + 10×`429`, sin importar el
-  worker que atienda cada petición. Fuera de Docker (`python run.py`) sigue
-  usando `memory://`, válido para un solo proceso de desarrollo.
-- ~~Sin tests automatizados~~ → 39 tests de integración en `tests/` contra
-  MySQL/Redis reales (ver sección "Tests"). Verificado que la suite detecta
-  regresiones de verdad: reintroduje a propósito el bug del commit/rollback
-  y los 4 tests de `test_data_layer.py` fallaron inmediatamente con el mismo
-  error que vimos en producción.
-- ~~`POST /api/auth/register` era público~~ → ahora exige `@jwt_required()`
-  + rol `admin` (`app/api.py`). El primer admin se crea vía
-  `flask --app run create-admin` (`app/cli.py`), sin pasar por la API — no
-  toca disco, así que funciona incluso con el contenedor `read_only: true`.
-  Verificado en vivo: registro sin token → `401`; con un usuario normal →
-  `403`; con el admin recién creado por CLI → `201`, y ese usuario normal
-  sigue pudiendo usar clientes/pedidos con normalidad.
+`sys.path`). Cobertura: registro/login/JWT y RBAC (401/403), CRUD de
+clientes con validación real de RUT, CRUD de productos con subida real de
+imágenes (una PNG válida generada en memoria, y el rechazo de un archivo
+no-imagen con extensión falsa), compras con historial, y el bloque más
+estricto de todos — ventas: descuento de stock, venta exacta al stock
+disponible, venta que excede el stock (409 sin dejar nada a medias),
+reversión de stock al eliminar, y precio como snapshot.

@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block title %}Productos{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <h1 class="h3 mb-0">Productos</h1>
+    <div class="d-flex align-items-center gap-2">
+        <div class="btn-group btn-group-sm" role="group" aria-label="Modo de vista">
+            <button type="button" id="btn-vista-grid" class="btn btn-outline-secondary">Tarjetas</button>
+            <button type="button" id="btn-vista-tabla" class="btn btn-outline-secondary">Tabla</button>
+        </div>
+        <a class="btn btn-primary" href="{{ url_for('web.nuevo_producto_view') }}">Nuevo producto</a>
+    </div>
+</div>
+
+<form method="get" action="{{ url_for('web.listar_productos_view') }}" class="row g-2 align-items-end mb-3">
+    <div class="col-sm-6 col-md-4">
+        <label class="form-label small mb-1" for="buscar">Buscar</label>
+        <input class="form-control" type="search" id="buscar" name="buscar" placeholder="Nombre o código..."
+               value="{{ busqueda_activa }}">
+    </div>
+    <div class="col-sm-6 col-md-3">
+        <label class="form-label small mb-1" for="etiqueta">Etiqueta</label>
+        <select class="form-select" id="etiqueta" name="etiqueta">
+            <option value="">Todas</option>
+            {% for et in etiquetas_disponibles %}
+                <option value="{{ et }}" {{ "selected" if et == etiqueta_activa else "" }}>{{ et }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div class="col-auto">
+        <button class="btn btn-outline-secondary" type="submit">Filtrar</button>
+    </div>
+    {% if busqueda_activa or etiqueta_activa %}
+    <div class="col-auto">
+        <a class="btn btn-link" href="{{ url_for('web.listar_productos_view') }}">Limpiar filtros</a>
+    </div>
+    {% endif %}
+</form>
+
+<div id="vista-grid" class="row row-cols-2 row-cols-md-3 row-cols-lg-4 g-3">
+{% for p in productos %}
+    <div class="col">
+        <div class="card h-100">
+            {% if p.imagen_filename %}
+                <img class="producto-card-img" src="{{ url_for('static', filename='uploads/' + p.imagen_filename) }}" alt="{{ p.nombre }}">
+            {% else %}
+                <div class="producto-card-img-placeholder">Sin imagen</div>
+            {% endif %}
+            <div class="card-body d-flex flex-column">
+                <h2 class="h6 mb-1">{{ p.nombre }}</h2>
+                <div class="text-muted small mb-2">{{ p.codigo }}</div>
+                {% if p.descripcion %}<p class="small mb-2">{{ p.descripcion }}</p>{% endif %}
+                <div class="mb-2">
+                    {% for et in p.etiquetas %}
+                        <a class="badge text-bg-light text-decoration-none" href="{{ url_for('web.listar_productos_view', etiqueta=et) }}">{{ et }}</a>
+                    {% endfor %}
+                </div>
+                <div class="fw-semibold mb-1">{{ p.precio | moneda }}</div>
+                <div class="mb-3">
+                    <span class="badge {{ 'text-bg-danger' if p.stock <= stock_bajo_umbral else 'text-bg-success' }}">
+                        Stock: {{ p.stock }}
+                    </span>
+                </div>
+                <div class="mt-auto d-flex gap-1 flex-wrap">
+                    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('web.historial_producto_view', producto_id=p.id) }}">Historial</a>
+                    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('web.editar_producto_view', producto_id=p.id) }}">Editar</a>
+                    {% if session.rol == "admin" %}
+                        <a class="btn btn-sm btn-outline-success" href="{{ url_for('web.registrar_compra_view', producto_id=p.id) }}">+ Stock</a>
+                    {% endif %}
+                    <form class="d-inline" method="post" action="{{ url_for('web.eliminar_producto_view', producto_id=p.id) }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button class="btn btn-sm btn-outline-danger" type="submit">Eliminar</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+{% else %}
+    <p class="text-muted">No se encontraron productos.</p>
+{% endfor %}
+</div>
+
+<div id="vista-tabla" class="table-responsive" hidden>
+<table class="table table-striped align-middle bg-white">
+    <thead>
+        <tr><th></th><th>Nombre</th><th>Código</th><th>Etiquetas</th><th>Precio</th><th>Stock</th><th></th></tr>
+    </thead>
+    <tbody>
+    {% for p in productos %}
+        <tr>
+            <td>
+                {% if p.imagen_filename %}
+                    <img src="{{ url_for('static', filename='uploads/' + p.imagen_filename) }}" alt="" style="width:40px;height:40px;object-fit:cover;border-radius:4px">
+                {% endif %}
+            </td>
+            <td>{{ p.nombre }}</td>
+            <td>{{ p.codigo }}</td>
+            <td>
+                {% for et in p.etiquetas %}<span class="badge text-bg-light">{{ et }}</span>{% endfor %}
+            </td>
+            <td>{{ p.precio | moneda }}</td>
+            <td><span class="badge {{ 'text-bg-danger' if p.stock <= stock_bajo_umbral else 'text-bg-success' }}">{{ p.stock }}</span></td>
+            <td class="text-end text-nowrap">
+                <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('web.historial_producto_view', producto_id=p.id) }}">Historial</a>
+                <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('web.editar_producto_view', producto_id=p.id) }}">Editar</a>
+                <form class="d-inline" method="post" action="{{ url_for('web.eliminar_producto_view', producto_id=p.id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button class="btn btn-sm btn-outline-danger" type="submit">Eliminar</button>
+                </form>
+            </td>
+        </tr>
+    {% else %}
+        <tr><td colspan="7" class="text-center text-muted">No se encontraron productos.</td></tr>
+    {% endfor %}
+    </tbody>
+</table>
+</div>
+
+<script src="{{ url_for('static', filename='js/productos_vista.js') }}"></script>
+{% endblock %}

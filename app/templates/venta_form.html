@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Nueva venta{% endblock %}
+{% block content %}
+<button type="button" class="btn btn-link btn-sm ps-0 mb-2" onclick="history.back()">&larr; Volver</button>
+<h1 class="h3 mb-3">Nueva venta</h1>
+<form method="post" class="col-lg-9" id="form-venta">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+    <div class="mb-3 col-md-6">
+        <label class="form-label" for="cliente_id">Cliente</label>
+        <select class="form-select" id="cliente_id" name="cliente_id" required>
+            <option value="" disabled selected>Selecciona un cliente</option>
+            {% for c in clientes %}
+                <option value="{{ c.id }}">{{ c.nombre }} ({{ c.rut }})</option>
+            {% endfor %}
+        </select>
+    </div>
+
+    <h2 class="h5">Ítems</h2>
+    <div class="table-responsive">
+    <table class="table" id="items-table">
+        <thead>
+            <tr><th>Producto</th><th style="width:110px">Cantidad</th><th style="width:130px">Subtotal</th><th></th></tr>
+        </thead>
+        <tbody id="items-body">
+            <tr>
+                <td>
+                    <select class="form-select producto-select" name="producto_id[]">
+                        <option value="">Selecciona un producto</option>
+                        {% for p in productos %}
+                            <option value="{{ p.id }}" data-precio="{{ p.precio }}" data-stock="{{ p.stock }}">
+                                {{ p.codigo }} — {{ p.nombre }} (stock: {{ p.stock }})
+                            </option>
+                        {% endfor %}
+                    </select>
+                </td>
+                <td><input class="form-control cantidad-input" type="number" name="cantidad[]" min="1" value="1"></td>
+                <td class="subtotal-celda text-end">$0</td>
+                <td><button type="button" class="btn btn-sm btn-outline-danger btn-quitar-item">Quitar</button></td>
+            </tr>
+        </tbody>
+        <tfoot>
+            <tr>
+                <td colspan="2" class="text-end fw-semibold">Total</td>
+                <td class="text-end fw-semibold" id="total-venta">$0</td>
+                <td></td>
+            </tr>
+        </tfoot>
+    </table>
+    </div>
+    <button type="button" id="btn-agregar-item" class="btn btn-sm btn-outline-secondary mb-3">+ Añadir ítem</button>
+
+    <div>
+        <button class="btn btn-primary" type="submit">Registrar venta</button>
+        <a class="btn btn-link" href="{{ url_for('web.listar_ventas_view') }}">Cancelar</a>
+    </div>
+</form>
+<script src="{{ url_for('static', filename='js/venta_form.js') }}"></script>
+{% endblock %}

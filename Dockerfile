@@ -10,6 +10,12 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
+# El directorio de uploads debe existir ANTES del chown y de que
+# docker-compose monte el volumen nombrado ahí: así el volumen hereda
+# la propiedad de appuser en vez de quedar root:root (que el proceso
+# no-root no podría escribir).
+RUN mkdir -p app/static/uploads
+
 # Usuario sin privilegios: el proceso del servidor nunca corre como root.
 RUN groupadd -r appuser && useradd -r -g appuser -d /app -s /sbin/nologin appuser \
     && chown -R appuser:appuser /app

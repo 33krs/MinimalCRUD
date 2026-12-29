@@ -2,6 +2,8 @@
 
 Cada función delega directamente en el Data Layer; los diccionarios que
 devuelve MySQL fluyen tal cual hacia jsonify(), sin DTOs intermedios.
+Excepción: los endpoints de escritura de productos aceptan
+multipart/form-data (no JSON) porque llevan un archivo de imagen.
 """
 from functools import wraps
 
@@ -12,20 +14,30 @@ from flask_jwt_extended import create_access_token, get_jwt, jwt_required
 from . import limiter
 from .auth import hash_password, verify_password
 from .data import (
+    StockInsuficiente,
     actualizar_cliente,
-    actualizar_pedido,
+    actualizar_producto,
     crear_cliente,
-    crear_pedido,
+    crear_compra,
+    crear_producto,
     crear_usuario,
+    crear_venta,
     eliminar_cliente,
-    eliminar_pedido,
+    eliminar_producto,
+    eliminar_venta,
     listar_clientes,
-    listar_pedidos,
+    listar_etiquetas,
+    listar_movimientos_producto,
+    listar_productos,
+    listar_ventas,
     obtener_cliente,
-    obtener_pedido,
+    obtener_historial_cliente,
+    obtener_producto,
     obtener_usuario_por_email,
+    obtener_venta,
 )
-from .utils import validate_payload
+from .uploads import eliminar_imagen_producto, guardar_imagen_producto
+from .utils import normalizar_rut, validar_rut, validate_payload
 
 api_bp = Blueprint("api", __name__)
 
@@ -117,10 +129,18 @@ def login():
 
 CLIENTE_SCHEMA = {
     "nombre": {"type": str, "required": True, "max_len": 255},
+    "rut": {"type": str, "required": True, "max_len": 12},
     "email": {"type": str, "required": True, "max_len": 255},
     "telefono": {"type": str, "required": False, "max_len": 50},
     "direccion": {"type": str, "required": False, "max_len": 255},
 }
+
+
+def _validar_cliente_payload(data):
+    errors = validate_payload(data, CLIENTE_SCHEMA)
+    if data.get("rut") and not validar_rut(data["rut"]):
+        errors.append("'rut' no es válido")
+    return errors
 
 
 @api_bp.route("/clientes", methods=["GET"])
@@ -139,16 +159,31 @@ def obtener_cliente_api(cliente_id):
     return jsonify(cliente)
 
 
+@api_bp.route("/clientes/<int:cliente_id>/historial", methods=["GET"])
+@jwt_required()
+def historial_cliente_api(cliente_id):
+    if obtener_cliente(cliente_id) is None:
+        return jsonify({"error": "Cliente no encontrado"}), 404
+    return jsonify(obtener_historial_cliente(cliente_id))
+
+
 @api_bp.route("/clientes", methods=["POST"])
 @jwt_required()
 def crear_cliente_api():
     data = request.get_json(silent=True) or {}
-    errors = validate_payload(data, CLIENTE_SCHEMA)
+    errors = _validar_cliente_payload(data)
     if errors:
         return jsonify({"errors": errors}), 400
-    cliente_id = crear_cliente(
-        data["nombre"].strip(), data["email"].strip(), data.get("telefono"), data.get("direccion")
-    )
+    try:
+        cliente_id = crear_cliente(
+            data["nombre"].strip(),
+            normalizar_rut(data["rut"]),
+            data["email"].strip(),
+            data.get("telefono"),
+            data.get("direccion"),
+        )
+    except pymysql.err.IntegrityError:
+        return jsonify({"error": "Ya existe un cliente con ese RUT"}), 409
     return jsonify(obtener_cliente(cliente_id)), 201
 
 
@@ -156,12 +191,20 @@ def crear_cliente_api():
 @jwt_required()
 def actualizar_cliente_api(cliente_id):
     data = request.get_json(silent=True) or {}
-    errors = validate_payload(data, CLIENTE_SCHEMA)
+    errors = _validar_cliente_payload(data)
     if errors:
         return jsonify({"errors": errors}), 400
-    filas = actualizar_cliente(
-        cliente_id, data["nombre"].strip(), data["email"].strip(), data.get("telefono"), data.get("direccion")
-    )
+    try:
+        filas = actualizar_cliente(
+            cliente_id,
+            data["nombre"].strip(),
+            normalizar_rut(data["rut"]),
+            data["email"].strip(),
+            data.get("telefono"),
+            data.get("direccion"),
+        )
+    except pymysql.err.IntegrityError:
+        return jsonify({"error": "Ya existe un cliente con ese RUT"}), 409
     if filas == 0:
         return jsonify({"error": "Cliente no encontrado"}), 404
     return jsonify(obtener_cliente(cliente_id))
@@ -173,92 +216,251 @@ def eliminar_cliente_api(cliente_id):
     try:
         filas = eliminar_cliente(cliente_id)
     except pymysql.err.IntegrityError:
-        return jsonify({"error": "El cliente tiene pedidos asociados y no puede eliminarse"}), 409
+        return jsonify({"error": "El cliente tiene ventas asociadas y no puede eliminarse"}), 409
     if filas == 0:
         return jsonify({"error": "Cliente no encontrado"}), 404
     return "", 204
 
 
-# --------------------------------------------------------------- pedidos ---
+# -------------------------------------------------------------- productos --
 
-ITEM_SCHEMA = {
-    "producto": {"type": str, "required": True, "max_len": 255},
-    "cantidad": {"type": int, "required": True, "min": 1},
-    "precio_unitario": {"type": (int, float), "required": True, "min": 0},
-}
+def _leer_producto_form(form):
+    """Valida y convierte los campos de un multipart/form-data de producto.
+    Devuelve (valores, errores) — valores solo es fiable si errores está vacío.
+    `nombre` es obligatorio (es el título del producto); `descripcion` y
+    `etiquetas` son ambas opcionales."""
+    errors = []
+    codigo = form.get("codigo", "").strip()
+    nombre = form.get("nombre", "").strip()
+    descripcion = form.get("descripcion", "").strip() or None
+
+    if not codigo or len(codigo) > 50:
+        errors.append("'codigo' es requerido (máximo 50 caracteres)")
+    if not nombre or len(nombre) > 255:
+        errors.append("'nombre' es requerido (máximo 255 caracteres)")
+
+    precio = None
+    try:
+        precio = float(form.get("precio", ""))
+        if precio < 0:
+            errors.append("'precio' debe ser mayor o igual a 0")
+    except ValueError:
+        errors.append("'precio' debe ser numérico")
+
+    etiquetas = [e for e in form.get("etiquetas", "").split(",") if e.strip()]
+
+    return (
+        {"codigo": codigo, "nombre": nombre, "descripcion": descripcion, "precio": precio, "etiquetas": etiquetas},
+        errors,
+    )
 
 
-def _validar_items(items, max_items):
+@api_bp.route("/productos", methods=["GET"])
+@jwt_required()
+def listar_productos_api():
+    limit, offset = _paginacion()
+    return jsonify(
+        listar_productos(limit, offset, request.args.get("etiqueta"), request.args.get("buscar"))
+    )
+
+
+@api_bp.route("/etiquetas", methods=["GET"])
+@jwt_required()
+def listar_etiquetas_api():
+    return jsonify(listar_etiquetas())
+
+
+@api_bp.route("/productos/<int:producto_id>", methods=["GET"])
+@jwt_required()
+def obtener_producto_api(producto_id):
+    producto = obtener_producto(producto_id)
+    if producto is None:
+        return jsonify({"error": "Producto no encontrado"}), 404
+    return jsonify(producto)
+
+
+@api_bp.route("/productos", methods=["POST"])
+@jwt_required()
+def crear_producto_api():
+    valores, errors = _leer_producto_form(request.form)
+    try:
+        stock = int(request.form.get("stock", "0") or "0")
+        if stock < 0:
+            errors.append("'stock' debe ser mayor o igual a 0")
+    except ValueError:
+        errors.append("'stock' debe ser un entero")
+        stock = 0
+    if errors:
+        return jsonify({"errors": errors}), 400
+
+    try:
+        imagen_filename = guardar_imagen_producto(request.files.get("imagen"))
+    except ValueError as e:
+        return jsonify({"errors": [str(e)]}), 400
+
+    try:
+        producto_id = crear_producto(
+            valores["codigo"], valores["nombre"], valores["descripcion"], valores["precio"], stock,
+            imagen_filename, valores["etiquetas"],
+        )
+    except pymysql.err.IntegrityError:
+        eliminar_imagen_producto(imagen_filename)
+        return jsonify({"error": "Ya existe un producto con ese código"}), 409
+
+    return jsonify(obtener_producto(producto_id)), 201
+
+
+@api_bp.route("/productos/<int:producto_id>", methods=["PUT"])
+@jwt_required()
+def actualizar_producto_api(producto_id):
+    producto_actual = obtener_producto(producto_id)
+    if producto_actual is None:
+        return jsonify({"error": "Producto no encontrado"}), 404
+
+    valores, errors = _leer_producto_form(request.form)
+    if errors:
+        return jsonify({"errors": errors}), 400
+
+    nueva_imagen = None
+    archivo = request.files.get("imagen")
+    imagen_filename = producto_actual["imagen_filename"]
+    if archivo and archivo.filename:
+        try:
+            nueva_imagen = guardar_imagen_producto(archivo)
+        except ValueError as e:
+            return jsonify({"errors": [str(e)]}), 400
+        imagen_filename = nueva_imagen
+
+    try:
+        actualizar_producto(
+            producto_id, valores["codigo"], valores["nombre"], valores["descripcion"], valores["precio"],
+            imagen_filename, valores["etiquetas"],
+        )
+    except pymysql.err.IntegrityError:
+        if nueva_imagen:
+            eliminar_imagen_producto(nueva_imagen)
+        return jsonify({"error": "Ya existe un producto con ese código"}), 409
+
+    if nueva_imagen and producto_actual["imagen_filename"]:
+        eliminar_imagen_producto(producto_actual["imagen_filename"])
+
+    return jsonify(obtener_producto(producto_id))
+
+
+@api_bp.route("/productos/<int:producto_id>", methods=["DELETE"])
+@jwt_required()
+def eliminar_producto_api(producto_id):
+    producto = obtener_producto(producto_id)
+    if producto is None:
+        return jsonify({"error": "Producto no encontrado"}), 404
+    try:
+        eliminar_producto(producto_id)
+    except pymysql.err.IntegrityError:
+        return jsonify({"error": "El producto tiene ventas o movimientos asociados y no puede eliminarse"}), 409
+    eliminar_imagen_producto(producto["imagen_filename"])
+    return "", 204
+
+
+@api_bp.route("/productos/<int:producto_id>/compras", methods=["POST"])
+@jwt_required()
+@admin_required
+def crear_compra_api(producto_id):
+    data = request.get_json(silent=True) or {}
+    errors = validate_payload(
+        data,
+        {
+            "cantidad": {"type": int, "required": True, "min": 1},
+            "motivo": {"type": str, "required": False, "max_len": 255},
+        },
+    )
+    if errors:
+        return jsonify({"errors": errors}), 400
+
+    movimiento_id = crear_compra(producto_id, data["cantidad"], data.get("motivo"))
+    if movimiento_id is None:
+        return jsonify({"error": "Producto no encontrado"}), 404
+    return jsonify(obtener_producto(producto_id)), 201
+
+
+@api_bp.route("/productos/<int:producto_id>/movimientos", methods=["GET"])
+@jwt_required()
+def listar_movimientos_api(producto_id):
+    if obtener_producto(producto_id) is None:
+        return jsonify({"error": "Producto no encontrado"}), 404
+    return jsonify(listar_movimientos_producto(producto_id))
+
+
+# ----------------------------------------------------------------- ventas --
+
+def _validar_items_venta(items, max_items):
     if not isinstance(items, list) or len(items) == 0:
         return ["'items' debe ser una lista no vacía"]
     if len(items) > max_items:
         return [f"'items' excede el máximo de {max_items} elementos"]
     errores = []
+    schema = {
+        "producto_id": {"type": int, "required": True},
+        "cantidad": {"type": int, "required": True, "min": 1},
+    }
     for i, item in enumerate(items):
-        for err in validate_payload(item, ITEM_SCHEMA):
+        for err in validate_payload(item, schema):
             errores.append(f"item[{i}]: {err}")
     return errores
 
 
-@api_bp.route("/pedidos", methods=["GET"])
+@api_bp.route("/ventas", methods=["GET"])
 @jwt_required()
-def listar_pedidos_api():
+def listar_ventas_api():
     limit, offset = _paginacion()
-    return jsonify(listar_pedidos(limit, offset))
+    return jsonify(listar_ventas(limit, offset))
 
 
-@api_bp.route("/pedidos/<int:pedido_id>", methods=["GET"])
+@api_bp.route("/ventas/<int:venta_id>", methods=["GET"])
 @jwt_required()
-def obtener_pedido_api(pedido_id):
-    pedido = obtener_pedido(pedido_id)
-    if pedido is None:
-        return jsonify({"error": "Pedido no encontrado"}), 404
-    return jsonify(pedido)
+def obtener_venta_api(venta_id):
+    venta = obtener_venta(venta_id)
+    if venta is None:
+        return jsonify({"error": "Venta no encontrada"}), 404
+    return jsonify(venta)
 
 
-@api_bp.route("/pedidos", methods=["POST"])
+@api_bp.route("/ventas", methods=["POST"])
 @jwt_required()
-def crear_pedido_api():
+def crear_venta_api():
     data = request.get_json(silent=True) or {}
-    settings = current_app.config["SETTINGS"]["pedidos"]
+    settings = current_app.config["SETTINGS"]["ventas"]
     errors = validate_payload(data, {"cliente_id": {"type": int, "required": True}})
-    estado = data.get("estado", settings["estados_validos"][0])
-    if estado not in settings["estados_validos"]:
-        errors.append("'estado' inválido")
-    errors += _validar_items(data.get("items"), settings["max_items_por_pedido"])
+    errors += _validar_items_venta(data.get("items"), settings["max_items_por_venta"])
     if errors:
         return jsonify({"errors": errors}), 400
 
     if obtener_cliente(data["cliente_id"]) is None:
         return jsonify({"error": "El cliente indicado no existe"}), 400
 
-    pedido_id = crear_pedido(data["cliente_id"], estado, data["items"])
-    return jsonify(obtener_pedido(pedido_id)), 201
+    try:
+        venta_id = crear_venta(data["cliente_id"], data["items"])
+    except StockInsuficiente as e:
+        return (
+            jsonify(
+                {
+                    "error": "Stock insuficiente",
+                    "producto_id": e.producto_id,
+                    "nombre": e.nombre,
+                    "disponible": e.disponible,
+                    "solicitado": e.solicitado,
+                }
+            ),
+            409,
+        )
+
+    return jsonify(obtener_venta(venta_id)), 201
 
 
-@api_bp.route("/pedidos/<int:pedido_id>", methods=["PUT"])
+@api_bp.route("/ventas/<int:venta_id>", methods=["DELETE"])
 @jwt_required()
-def actualizar_pedido_api(pedido_id):
-    data = request.get_json(silent=True) or {}
-    settings = current_app.config["SETTINGS"]["pedidos"]
-    errors = []
-    estado = data.get("estado")
-    if estado not in settings["estados_validos"]:
-        errors.append("'estado' inválido")
-    errors += _validar_items(data.get("items"), settings["max_items_por_pedido"])
-    if errors:
-        return jsonify({"errors": errors}), 400
-
-    filas = actualizar_pedido(pedido_id, estado, data["items"])
+@admin_required
+def eliminar_venta_api(venta_id):
+    filas = eliminar_venta(venta_id)
     if filas == 0:
-        return jsonify({"error": "Pedido no encontrado"}), 404
-    return jsonify(obtener_pedido(pedido_id))
-
-
-@api_bp.route("/pedidos/<int:pedido_id>", methods=["DELETE"])
-@jwt_required()
-def eliminar_pedido_api(pedido_id):
-    filas = eliminar_pedido(pedido_id)
-    if filas == 0:
-        return jsonify({"error": "Pedido no encontrado"}), 404
+        return jsonify({"error": "Venta no encontrada"}), 404
     return "", 204
