@@ -6,7 +6,7 @@ on:
   pull_request:
 
 env:
-  COMPOSE_PROJECT_NAME: minimalcrud
+  COMPOSE_PROJECT_NAME: minimal
 
 jobs:
   test:
@@ -40,8 +40,8 @@ jobs:
       - name: Esperar a que db y redis estén healthy
         run: |
           for i in $(seq 1 30); do
-            db_ok=$(docker inspect -f '{{.State.Health.Status}}' minimalcrud-db-1 2>/dev/null || echo starting)
-            redis_ok=$(docker inspect -f '{{.State.Health.Status}}' minimalcrud-redis-1 2>/dev/null || echo starting)
+            db_ok=$(docker inspect -f '{{.State.Health.Status}}' minimal-db-1 2>/dev/null || echo starting)
+            redis_ok=$(docker inspect -f '{{.State.Health.Status}}' minimal-redis-1 2>/dev/null || echo starting)
             if [ "$db_ok" = "healthy" ] && [ "$redis_ok" = "healthy" ]; then exit 0; fi
             sleep 2
           done
@@ -58,7 +58,7 @@ jobs:
       # que en el flujo manual documentado en el README.
       - name: Correr la suite de tests
         run: |
-          docker run --rm --network minimalcrud_default --env-file .env minimalcrud-api \
+          docker run --rm --network minimal_default --env-file .env minimal-api \
             sh -c "pip install --no-cache-dir -q -r requirements-dev.txt && python -m pytest -q"
 
       - name: Apagar servicios

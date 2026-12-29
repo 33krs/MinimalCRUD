@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Historial · {{ producto.nombre }}{% endblock %}
+{% block content %}
+<button type="button" class="btn btn-link btn-sm ps-0 mb-2" onclick="history.back()">&larr; Volver</button>
+
+<div class="d-flex justify-content-between align-items-start mb-3">
+    <div>
+        <h1 class="h3 mb-1">{{ producto.nombre }}</h1>
+        <div class="text-muted">{{ producto.codigo }} · Stock actual: {{ producto.stock }}</div>
+        {% if producto.descripcion %}<p class="mt-2 mb-0">{{ producto.descripcion }}</p>{% endif %}
+    </div>
+    {% if session.rol == "admin" %}
+        <a class="btn btn-success text-nowrap" href="{{ url_for('web.registrar_compra_view', producto_id=producto.id) }}">Registrar compra</a>
+    {% endif %}
+</div>
+
+<h2 class="h5 mt-4">Movimientos de stock</h2>
+<div class="table-responsive">
+<table class="table table-striped align-middle bg-white">
+    <thead>
+        <tr><th>Fecha</th><th>Tipo</th><th>Cantidad</th><th>Motivo</th></tr>
+    </thead>
+    <tbody>
+    {% for m in movimientos %}
+        <tr>
+            <td>{{ m.fecha }}</td>
+            <td>
+                <span class="badge {{ 'text-bg-success' if m.tipo == 'compra' else 'text-bg-primary' }}">{{ m.tipo }}</span>
+            </td>
+            <td>{{ "+" if m.tipo == "compra" else "-" }}{{ m.cantidad }}</td>
+            <td>{{ m.motivo or "-" }}</td>
+        </tr>
+    {% else %}
+        <tr><td colspan="4" class="text-center text-muted">Sin movimientos todavía</td></tr>
+    {% endfor %}
+    </tbody>
+</table>
+</div>
+{% endblock %}

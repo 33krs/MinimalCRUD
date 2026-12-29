@@ -10,16 +10,20 @@ import pytest
 
 from app.data import (
     crear_cliente,
-    crear_pedido,
-    eliminar_pedido,
+    crear_producto,
+    crear_venta,
+    eliminar_venta,
     obtener_cliente,
-    obtener_pedido,
+    obtener_resumen_dashboard,
+    obtener_venta,
     transaction,
 )
 
+RUT_VALIDO = "12345678-5"  # dígito verificador real (módulo 11), no inventado
+
 
 def test_commit_persiste_realmente():
-    cliente_id = crear_cliente("Ana", "ana@example.com", None, None)
+    cliente_id = crear_cliente("Ana", RUT_VALIDO, "ana@example.com", None, None)
 
     # obtener_cliente abre una CONEXIÓN NUEVA: si el commit no ocurrió de
     # verdad, esta lectura no vería la fila (o vería una tabla vacía).
@@ -33,8 +37,8 @@ def test_rollback_ante_excepcion_no_deja_nada_a_medias():
     with pytest.raises(RuntimeError):
         with transaction() as cur:
             cur.execute(
-                "INSERT INTO clientes (nombre, email) VALUES (%s, %s)",
-                ("No debería persistir", "rollback@example.com"),
+                "INSERT INTO clientes (nombre, rut, email) VALUES (%s, %s, %s)",
+                ("No debería persistir", RUT_VALIDO, "rollback@example.com"),
             )
             raise RuntimeError("fallo simulado a mitad de la transacción")
 
@@ -43,31 +47,49 @@ def test_rollback_ante_excepcion_no_deja_nada_a_medias():
         assert cur.fetchone() is None
 
 
-def test_crear_pedido_calcula_total_e_inserta_items_atomicamente():
-    cliente_id = crear_cliente("Bruno", "bruno@example.com", None, None)
-    items = [
-        {"producto": "Teclado", "cantidad": 2, "precio_unitario": 25.5},
-        {"producto": "Mouse", "cantidad": 1, "precio_unitario": 15},
-    ]
+def test_crear_venta_calcula_total_e_inserta_items_atomicamente():
+    cliente_id = crear_cliente("Bruno", RUT_VALIDO, "bruno@example.com", None, None)
+    producto_id = crear_producto("TECL-1", "Teclado", None, 25.5, 10, None, [])
 
-    pedido_id = crear_pedido(cliente_id, "pendiente", items)
-    pedido = obtener_pedido(pedido_id)
+    venta_id = crear_venta(cliente_id, [{"producto_id": producto_id, "cantidad": 2}])
+    venta = obtener_venta(venta_id)
 
-    assert float(pedido["total"]) == 66.0
-    assert len(pedido["items"]) == 2
+    assert float(venta["total"]) == 51.0
+    assert len(venta["items"]) == 1
 
 
-def test_eliminar_pedido_borra_items_y_pedido_en_una_sola_transaccion():
-    cliente_id = crear_cliente("Carla", "carla@example.com", None, None)
-    pedido_id = crear_pedido(
-        cliente_id, "pendiente", [{"producto": "Monitor", "cantidad": 1, "precio_unitario": 199.99}]
-    )
+def test_eliminar_venta_borra_items_y_venta_en_una_sola_transaccion():
+    cliente_id = crear_cliente("Carla", RUT_VALIDO, "carla@example.com", None, None)
+    producto_id = crear_producto("MON-1", "Monitor", None, 199.99, 5, None, [])
+    venta_id = crear_venta(cliente_id, [{"producto_id": producto_id, "cantidad": 1}])
 
-    filas_borradas = eliminar_pedido(pedido_id)
+    filas_borradas = eliminar_venta(venta_id)
 
     assert filas_borradas == 1
-    assert obtener_pedido(pedido_id) is None
+    assert obtener_venta(venta_id) is None
 
     with transaction() as cur:
-        cur.execute("SELECT * FROM pedido_items WHERE pedido_id = %s", (pedido_id,))
+        cur.execute("SELECT * FROM venta_items WHERE venta_id = %s", (venta_id,))
         assert cur.fetchone() is None
+
+
+def test_resumen_dashboard_agrega_correctamente():
+    cliente_id = crear_cliente("Dana", RUT_VALIDO, "dana@example.com", None, None)
+    # uno con stock alto (no debe salir en "stock bajo") y otro con stock 1
+    con_stock = crear_producto("STK-1", "Con stock", None, 100, 50, None, [])
+    poco_stock = crear_producto("STK-2", "Con poco stock", None, 200, 1, None, [])
+
+    crear_venta(cliente_id, [{"producto_id": con_stock, "cantidad": 3}])
+    crear_venta(cliente_id, [{"producto_id": poco_stock, "cantidad": 1}])
+
+    resumen = obtener_resumen_dashboard(stock_bajo_umbral=5)
+
+    assert resumen["total_productos"] == 2
+    assert resumen["stock_bajo"] == 1
+    assert resumen["total_clientes"] == 1
+    assert resumen["ventas_mes_cantidad"] == 2
+    # valor de inventario: (50-3)*100 + (1-1)*200 = 4700
+    assert float(resumen["valor_inventario"]) == 4700.0
+    assert len(resumen["ventas_recientes"]) == 2
+    assert {p["codigo"] for p in resumen["productos_stock_bajo"]} == {"STK-2"}
+    assert resumen["top_productos"][0]["codigo"] == "STK-1"  # más unidades vendidas (3 > 1)

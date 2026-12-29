@@ -35,8 +35,10 @@ def create_app():
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
     app.config["SESSION_COOKIE_SECURE"] = os.environ.get("FLASK_ENV") == "production"
 
-    # Límite de tamaño de payload: mitiga DoS por payloads gigantes.
-    app.config["MAX_CONTENT_LENGTH"] = 1 * 1024 * 1024  # 1 MB
+    # Límite de tamaño de payload: mitiga DoS por payloads gigantes. 6 MB
+    # porque el módulo de productos acepta subida de imágenes (el resto de
+    # la API es JSON pequeño, muy por debajo de este límite).
+    app.config["MAX_CONTENT_LENGTH"] = 6 * 1024 * 1024  # 6 MB
 
     jwt.init_app(app)
     limiter.init_app(app)
@@ -77,6 +79,13 @@ def create_app():
     @app.errorhandler(429)
     def rate_limited(_e):
         return jsonify({"error": "Demasiadas peticiones, intenta más tarde"}), 429
+
+    @app.errorhandler(413)
+    def payload_too_large(_e):
+        mensaje = "El archivo o la petición supera el tamaño máximo permitido"
+        if _wants_json():
+            return jsonify({"error": mensaje}), 413
+        return mensaje, 413
 
     @app.errorhandler(500)
     def server_error(_e):
